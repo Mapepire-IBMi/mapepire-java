@@ -18,19 +18,32 @@ import io.github.mapepire_ibmi.types.jdbcOptions.TransactionIsolation;
 
 @Tag("integration")
 class TransactionTest extends MapepireTest {
+    /**
+     * SQL schema owned by this test. CREATE SCHEMA journals tables created in it,
+     * which commitment control requires.
+     */
+    private static final String SCHEMA = "MAPETXN";
     private static String table;
 
     @BeforeAll
     public static void beforeAll() throws Exception {
         MapepireTest.setupCreds();
-        MapepireTest.setupTestSchema();
-        table = MapepireTest.getTestSchema() + ".TXN_HELPERS";
+        table = SCHEMA + ".TXNHELP";
+
+        SqlJob job = new SqlJob();
+        job.connect(MapepireTest.getCreds()).get();
+        try {
+            silentExecute(job, "CREATE SCHEMA " + SCHEMA);
+        } finally {
+            job.close();
+        }
     }
 
     @Test
     void pendingCountCommitAndRollback() throws Exception {
         JDBCOptions options = new JDBCOptions();
         options.setTransactionIsolation(TransactionIsolation.READ_COMMITTED);
+        options.setAutoCommit(false);
         SqlJob job = new SqlJob(options);
         job.connect(MapepireTest.getCreds()).get();
 
