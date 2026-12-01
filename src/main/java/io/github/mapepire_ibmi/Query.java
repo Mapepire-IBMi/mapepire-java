@@ -168,6 +168,50 @@ public class Query {
     }
 
     /**
+     * Append parameter sets for batch execution. Each inner list is one set of
+     * bind values for the statement. Call {@link #execute()} once all rows have
+     * been added.
+     *
+     * <p>
+     * Batching should start from a query with no parameters, or from an already
+     * 2D {@link QueryOptions} parameter list. Flat single-row parameters are not
+     * auto-wrapped.
+     *
+     * @param parameterSets 2D list of parameter values
+     * @return The accumulated parameters list
+     * @throws ClientException If parameterSets is null or not a 2D list
+     */
+    @SuppressWarnings("unchecked")
+    public List<?> addToBatch(List<? extends List<?>> parameterSets) throws ClientException {
+        if (parameterSets == null) {
+            throw new ClientException("Parameter 'parameters' must be a 2D list of parameters to the query");
+        }
+
+        // Use indexed get so an unchecked flat list fails with ClientException,
+        // not ClassCastException from an enhanced for-loop cast.
+        for (int i = 0; i < parameterSets.size(); i++) {
+            Object row = parameterSets.get(i);
+            if (!(row instanceof List)) {
+                throw new ClientException("Parameter 'parameters' must be a 2D list of parameters to the query");
+            }
+        }
+
+        List<Object> accumulated;
+        if (this.parameters == null) {
+            accumulated = new ArrayList<>();
+        } else if (this.parameters instanceof ArrayList) {
+            accumulated = (List<Object>) this.parameters;
+        } else {
+            accumulated = new ArrayList<>(this.parameters);
+        }
+
+        accumulated.addAll(parameterSets);
+        this.parameters = accumulated;
+        this.isPrepared = true;
+        return this.parameters;
+    }
+
+    /**
      * Execute an SQL command and returns the result.
      * 
      * @param <T> The type of data to be returned.

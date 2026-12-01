@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 
@@ -493,5 +494,83 @@ class SqlTest extends MapepireTest {
 
         assertTrue(resultA.getIsDone());
         assertTrue(resultB.getIsDone());
+    }
+
+    @Test
+    void addToBatchInsert() throws Exception {
+        SqlJob job = new SqlJob();
+        job.connect(MapepireTest.getCreds()).get();
+
+        String table = MapepireTest.getTestSchema() + ".BATCH_INSERT";
+        job.execute("CREATE OR REPLACE TABLE " + table + " (ID INTEGER, NAME VARCHAR(50))").get();
+        job.execute("DELETE FROM " + table).get();
+
+        Query insert = job.query("INSERT INTO " + table + " (ID, NAME) VALUES (?, ?)");
+        insert.addToBatch(Arrays.asList(Arrays.asList(1, "SANJULA")));
+        insert.addToBatch(Arrays.asList(
+                Arrays.asList(2, "TONGKUN"),
+                Arrays.asList(3, "JAMES")));
+        QueryResult<Object> insertResult = insert.execute().get();
+        insert.close().get();
+
+        Query select = job.query("SELECT ID, NAME FROM " + table + " ORDER BY ID");
+        QueryResult<Object> selectResult = select.execute().get();
+        select.close().get();
+        job.close();
+
+        assertTrue(insertResult.getSuccess());
+        assertTrue(selectResult.getSuccess());
+        assertEquals(3, selectResult.getData().size());
+        assertEquals(1, ((LinkedHashMap<String, Object>) selectResult.getData().get(0)).get("ID"));
+        assertEquals("SANJULA", ((LinkedHashMap<String, Object>) selectResult.getData().get(0)).get("NAME"));
+        assertEquals(2, ((LinkedHashMap<String, Object>) selectResult.getData().get(1)).get("ID"));
+        assertEquals("TONGKUN", ((LinkedHashMap<String, Object>) selectResult.getData().get(1)).get("NAME"));
+        assertEquals(3, ((LinkedHashMap<String, Object>) selectResult.getData().get(2)).get("ID"));
+        assertEquals("JAMES", ((LinkedHashMap<String, Object>) selectResult.getData().get(2)).get("NAME"));
+    }
+
+    @Test
+    void batchInsertViaQueryOptions() throws Exception {
+        SqlJob job = new SqlJob();
+        job.connect(MapepireTest.getCreds()).get();
+
+        String table = MapepireTest.getTestSchema() + ".BATCH_OPTIONS";
+        job.execute("CREATE OR REPLACE TABLE " + table + " (ID INTEGER, NAME VARCHAR(50))").get();
+        job.execute("DELETE FROM " + table).get();
+
+        QueryOptions options = new QueryOptions(false, Arrays.asList(
+                Arrays.asList(1, "ALPHA"),
+                Arrays.asList(2, "BETA")));
+        Query insert = job.query("INSERT INTO " + table + " (ID, NAME) VALUES (?, ?)", options);
+        QueryResult<Object> insertResult = insert.execute().get();
+        insert.close().get();
+
+        Query select = job.query("SELECT ID, NAME FROM " + table + " ORDER BY ID");
+        QueryResult<Object> selectResult = select.execute().get();
+        select.close().get();
+        job.close();
+
+        assertTrue(insertResult.getSuccess());
+        assertTrue(selectResult.getSuccess());
+        assertEquals(2, selectResult.getData().size());
+        assertEquals(1, ((LinkedHashMap<String, Object>) selectResult.getData().get(0)).get("ID"));
+        assertEquals("ALPHA", ((LinkedHashMap<String, Object>) selectResult.getData().get(0)).get("NAME"));
+        assertEquals(2, ((LinkedHashMap<String, Object>) selectResult.getData().get(1)).get("ID"));
+        assertEquals("BETA", ((LinkedHashMap<String, Object>) selectResult.getData().get(1)).get("NAME"));
+    }
+
+    @Test
+    void addToBatchRejectsFlatParameters() throws Exception {
+        SqlJob job = new SqlJob();
+        Query query = job.query("INSERT INTO SAMPLE.DEPARTMENT (DEPTNO) VALUES (?)");
+
+        @SuppressWarnings({ "rawtypes", "unchecked" })
+        List flat = Arrays.asList(1, 2);
+
+        ClientException e = assertThrowsExactly(ClientException.class, () -> {
+            query.addToBatch(flat);
+        });
+
+        assertEquals("Parameter 'parameters' must be a 2D list of parameters to the query", e.getMessage());
     }
 }
