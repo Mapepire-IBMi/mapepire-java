@@ -29,6 +29,12 @@ public class Query {
     private static List<Query> globalQueryList = new ArrayList<>();
 
     /**
+     * Message thrown when batch parameters are missing or not a list of rows.
+     */
+    private static final String PARAMETERS_MUST_BE_2D =
+            "Parameter 'parameters' must be a 2D list of parameters to the query";
+
+    /**
      * The SQL job that this query will be executed in.
      */
     private SqlJob job;
@@ -168,43 +174,46 @@ public class Query {
     }
 
     /**
+     * Reject a null or flat parameter list. Indexed access avoids a
+     * {@code ClassCastException} from an enhanced for-loop over an unchecked list.
+     */
+    private static void requireParameterRows(List<?> rows) throws ClientException {
+        if (rows == null) {
+            throw new ClientException(PARAMETERS_MUST_BE_2D);
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            if (!(rows.get(i) instanceof List)) {
+                throw new ClientException(PARAMETERS_MUST_BE_2D);
+            }
+        }
+    }
+
+    /**
      * Append parameter sets for batch execution. Each inner list is one set of
      * bind values for the statement. Call {@link #execute()} once all rows have
      * been added.
      *
      * <p>
      * Batching should start from a query with no parameters, or from an already
-     * 2D {@link QueryOptions} parameter list. Flat single-row parameters are not
-     * auto-wrapped.
+     * 2D {@link QueryOptions} parameter list. An existing flat parameter list is
+     * rejected. Parameters already set on the query are copied, so the caller's
+     * list is left unchanged.
      *
      * @param parameterSets 2D list of parameter values
      * @return The accumulated parameters list
-     * @throws ClientException If parameterSets is null or not a 2D list
+     * @throws ClientException If parameterSets is null or not a 2D list, or if
+     *                         parameters already set on the query are not a 2D list
      */
-    @SuppressWarnings("unchecked")
     public List<?> addToBatch(List<? extends List<?>> parameterSets) throws ClientException {
-        if (parameterSets == null) {
-            throw new ClientException("Parameter 'parameters' must be a 2D list of parameters to the query");
+        requireParameterRows(parameterSets);
+        if (this.parameters != null) {
+            requireParameterRows(this.parameters);
         }
 
-        // Use indexed get so an unchecked flat list fails with ClientException,
-        // not ClassCastException from an enhanced for-loop cast.
-        for (int i = 0; i < parameterSets.size(); i++) {
-            Object row = parameterSets.get(i);
-            if (!(row instanceof List)) {
-                throw new ClientException("Parameter 'parameters' must be a 2D list of parameters to the query");
-            }
+        List<Object> accumulated = new ArrayList<>();
+        if (this.parameters != null) {
+            accumulated.addAll(this.parameters);
         }
-
-        List<Object> accumulated;
-        if (this.parameters == null) {
-            accumulated = new ArrayList<>();
-        } else if (this.parameters instanceof ArrayList) {
-            accumulated = (List<Object>) this.parameters;
-        } else {
-            accumulated = new ArrayList<>(this.parameters);
-        }
-
         accumulated.addAll(parameterSets);
         this.parameters = accumulated;
         this.isPrepared = true;
