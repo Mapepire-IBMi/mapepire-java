@@ -76,6 +76,23 @@ public final class App {
 }
 ```
 
+### Batch inserts with `addToBatch`
+
+Use `addToBatch` to accumulate multiple parameter rows, then call `execute()` once:
+
+```java
+Query query = job.query("INSERT INTO MYLIB.EMPLOYEE (NAME, PHONE) VALUES (?, ?)");
+query.addToBatch(Arrays.asList(
+    Arrays.asList("SANJULA", "789-678-6543"),
+    Arrays.asList("TONGKUN", "222-456-1234"),
+    Arrays.asList("JAMES", "123-456-7891")
+));
+QueryResult<Object> result = query.execute().get();
+query.close().get();
+```
+
+You can also pass a 2D parameter list upfront via `QueryOptions`, or call `addToBatch` multiple times before `execute()`.
+
 Output:
 
 ```json
