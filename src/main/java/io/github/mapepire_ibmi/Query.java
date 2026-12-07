@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -21,12 +22,19 @@ import io.github.mapepire_ibmi.types.exceptions.UnknownServerException;
 
 /**
  * Represents a SQL query that can be executed and managed within a SQL job.
+ *
+ * <p>
+ * Open queries are tracked in a JVM-global, thread-safe registry. Use
+ * {@link #getOpenIds(SqlJob)} for a job-scoped view. Queries leave the registry
+ * when {@link #close()} is called, when {@link #cleanupAll()} removes terminal
+ * queries, or when their {@link SqlJob} is disposed.
  */
 public class Query {
     /**
-     * A list of all global queries that are currently open.
+     * Thread-safe registry of queries that have not yet been closed/cleaned up.
+     * Scoped to the JVM; filter with {@link #getOpenIds(SqlJob)} for one job.
      */
-    private static List<Query> globalQueryList = new ArrayList<>();
+    private static final List<Query> GLOBAL_QUERY_LIST = new CopyOnWriteArrayList<>();
 
     /**
      * Message thrown when batch parameters are missing or not a list of rows.
@@ -42,7 +50,7 @@ public class Query {
     /**
      * The correlation ID associated with the query.
      */
-    private String correlationId;
+    private volatile String correlationId;
 
     /**
      * The SQL statement to be executed.
@@ -67,7 +75,7 @@ public class Query {
     /**
      * The current state of the query execution.
      */
-    private QueryState state = QueryState.NOT_YET_RUN;
+    private volatile QueryState state = QueryState.NOT_YET_RUN;
 
     /**
      * Whether the results should be terse.
@@ -77,7 +85,7 @@ public class Query {
     /**
      * Whether a close request has already been sent for this query.
      */
-    private boolean isClosed;
+    private volatile boolean isClosed;
 
     /**
      * Construct a new Query instance.
@@ -96,12 +104,44 @@ public class Query {
         Query.addQuery(this);
     }
 
-    public static synchronized void addQuery(Query query) {
-        globalQueryList.add(query);
+    /**
+     * Add a query to the global registry.
+     *
+     * @param query The query to track.
+     */
+    public static void addQuery(Query query) {
+        GLOBAL_QUERY_LIST.add(query);
     }
 
-    private static synchronized void removeQuery(Query query) {
-        globalQueryList.remove(query);
+    private static void removeQuery(Query query) {
+        GLOBAL_QUERY_LIST.remove(query);
+    }
+
+    private static boolean isTerminalState(QueryState state) {
+        return state == QueryState.RUN_DONE
+                || state == QueryState.ERROR
+                || state == QueryState.TIMED_OUT;
+    }
+
+    /**
+     * Close and remove every tracked query that belongs to the given job.
+     * Intended for job teardown; safe to call after the job has ended.
+     *
+     * @param job The job whose queries should be removed from the registry.
+     */
+    static void closeQueriesForJob(SqlJob job) {
+        if (job == null) {
+            return;
+        }
+        for (Query query : GLOBAL_QUERY_LIST) {
+            if (job.equals(query.job)) {
+                try {
+                    query.close();
+                } catch (Exception e) {
+                    // Best-effort during teardown; registry removal still happens in close().
+                }
+            }
+        }
     }
 
     /**
@@ -110,20 +150,19 @@ public class Query {
      * @param id The correlation ID of the query.
      * @return The corresponding Query instance or null if not found.
      */
-    public static synchronized Query byId(String id) {
+    public static Query byId(String id) {
         if (id == null || id.equals("")) {
             return null;
-        } else {
-            return Query.globalQueryList
-                    .stream()
-                    .filter(query -> id.equals(query.correlationId))
-                    .findFirst()
-                    .orElse(null);
         }
+        return Query.GLOBAL_QUERY_LIST
+                .stream()
+                .filter(query -> id.equals(query.correlationId))
+                .findFirst()
+                .orElse(null);
     }
 
     /**
-     * Get a list of open correlation IDs.
+     * Get a list of open correlation IDs across all jobs.
      * 
      * @return A list of correlation IDs for open queries.
      */
@@ -133,13 +172,19 @@ public class Query {
 
     /**
      * Get a list of open correlation IDs for the specified job.
+     *
+     * <p>
+     * Open means {@link QueryState#NOT_YET_RUN} or
+     * {@link QueryState#RUN_MORE_DATA_AVAILABLE}. Terminal queries may still be
+     * present in the global registry until {@link #close()}, {@link #cleanupAll()},
+     * or job disposal removes them.
      * 
-     * @param forJob The job to filter the queries by.
+     * @param forJob The job to filter the queries by, or {@code null} for all jobs.
      * @return A list of correlation IDs for open queries.
      */
-    public static synchronized List<String> getOpenIds(SqlJob forJob) {
-        return Query.globalQueryList.stream()
-                .filter(q -> q.job.equals(forJob) || forJob == null)
+    public static List<String> getOpenIds(SqlJob forJob) {
+        return Query.GLOBAL_QUERY_LIST.stream()
+                .filter(q -> forJob == null || forJob.equals(q.job))
                 .filter(q -> q.getState() == QueryState.NOT_YET_RUN
                         || q.getState() == QueryState.RUN_MORE_DATA_AVAILABLE)
                 .map(q -> q.correlationId)
@@ -147,30 +192,48 @@ public class Query {
     }
 
     /**
-     * Clean up queries that are done or are in error state from the global query
-     * list.
-     * 
-     * @return A CompletableFuture that resolves when the cleanup is complete.
+     * Close and remove queries in a terminal state ({@link QueryState#RUN_DONE},
+     * {@link QueryState#ERROR}, or {@link QueryState#TIMED_OUT}) from the global
+     * registry.
+     *
+     * <p>
+     * Registry removal happens synchronously inside each {@link #close()} call.
+     * Any {@code sqlclose} server I/O is started but not awaited, matching
+     * {@link SqlJob} helpers that close queries in {@code whenComplete}.
+     *
+     * @return A CompletableFuture that resolves after terminal queries have been
+     *         removed from the registry (not after server close acknowledgements).
      */
-    public CompletableFuture<Void> cleanup() throws Exception {
-        List<Query> toClose;
-        synchronized (Query.class) {
-            toClose = globalQueryList.stream()
-                    .filter(query -> query.getState() == QueryState.RUN_DONE || query.getState() == QueryState.ERROR)
-                    .collect(Collectors.toList());
-        }
-
-        List<CompletableFuture<Void>> futures = toClose.stream()
-                .map(query -> CompletableFuture.runAsync(() -> {
-                    try {
-                        query.close();
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                }))
+    public static CompletableFuture<Void> cleanupAll() {
+        List<Query> toClose = GLOBAL_QUERY_LIST.stream()
+                .filter(query -> isTerminalState(query.getState()))
                 .collect(Collectors.toList());
 
-        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+        // Invoke close sequentially so concurrent sqlclose sends do not race on one
+        // job's WebSocket. Do not wait on the returned futures; close() already
+        // removes each query from the registry synchronously.
+        for (Query query : toClose) {
+            try {
+                query.close();
+            } catch (Exception e) {
+                // Best-effort cleanup; callers can still close individual queries.
+            }
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Clean up terminal queries from the global registry.
+     *
+     * <p>
+     * This instance method operates on the JVM-global registry (not only this
+     * query). Prefer {@link #cleanupAll()}.
+     * 
+     * @return A CompletableFuture that resolves when the cleanup is complete.
+     * @throws Exception Retained for API compatibility; not thrown by this method.
+     */
+    public CompletableFuture<Void> cleanup() throws Exception {
+        return Query.cleanupAll();
     }
 
     /**
@@ -411,8 +474,13 @@ public class Query {
 
         // The server keeps each statement open until it receives sqlclose, even once all
         // rows have been fetched, so a close must be sent for every query it knows about.
-        // CL commands are not tracked by the server.
-        if (correlationId == null || isClosed || job.getStatus() == JobStatus.Ended) {
+        // CL commands are not tracked by the server. Skip the send when there is no live
+        // connection (not started, connecting, or already ended). Always mark closed so a
+        // later reconnect cannot re-send sqlclose with a stale cont_id.
+        JobStatus jobStatus = job.getStatus();
+        boolean canSendClose = jobStatus == JobStatus.Ready || jobStatus == JobStatus.Busy;
+        if (correlationId == null || isClosed || !canSendClose) {
+            isClosed = true;
             return CompletableFuture.completedFuture(null);
         }
         isClosed = true;
