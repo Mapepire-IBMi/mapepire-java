@@ -598,7 +598,9 @@ public class SqlJob {
                     if (connectResult.getSuccess()) {
                         this.status = JobStatus.Ready;
                     } else {
-                        this.dispose();
+                        // Do not purge queries: status is reset so connect can be retried
+                        // with any Query objects created before the failed attempt.
+                        this.dispose(false);
                         this.status = JobStatus.NotStarted;
 
                         String error = connectResult.getError();
@@ -1223,11 +1225,26 @@ public class SqlJob {
     }
 
     /**
-     * Close the socket and set the status to be ended. Any pending requests in the
-     * response map are failed immediately so callers do not hang forever.
+     * Close the socket and set the status to be ended, purging tracked queries.
      */
     private void dispose() {
+        dispose(true);
+    }
+
+    /**
+     * Close the socket and set the status to be ended. Any pending requests in the
+     * response map are failed immediately so callers do not hang forever.
+     *
+     * @param purgeQueries When {@code true}, remove this job's queries from the
+     *                     global registry after marking the job ended. Use
+     *                     {@code false} for connect-failure recycle paths that reset
+     *                     status to {@link JobStatus#NotStarted} and may retry.
+     */
+    private void dispose(boolean purgeQueries) {
         this.status = JobStatus.Ended;
+        if (purgeQueries) {
+            Query.closeQueriesForJob(this);
+        }
         this.db2Server = null;
         if (this.socket != null) {
             this.socket.close();
