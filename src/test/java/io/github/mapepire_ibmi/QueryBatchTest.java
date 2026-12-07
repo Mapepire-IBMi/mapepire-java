@@ -25,41 +25,56 @@ class QueryBatchTest {
 
     @Test
     @SuppressWarnings({ "rawtypes", "unchecked" })
-    void addToBatchRejectsFlatParameters() {
-        Query query = new SqlJob().query(SQL);
-        List flat = Arrays.asList(1, 2);
+    void addToBatchRejectsFlatParameters() throws Exception {
+        SqlJob job = new SqlJob();
+        try {
+            Query query = job.query(SQL);
+            List flat = Arrays.asList(1, 2);
 
-        ClientException e = assertThrowsExactly(ClientException.class, () -> query.addToBatch(flat));
-        assertEquals(NOT_2D, e.getMessage());
+            ClientException e = assertThrowsExactly(ClientException.class, () -> query.addToBatch(flat));
+            assertEquals(NOT_2D, e.getMessage());
+        } finally {
+            job.close();
+        }
     }
 
     @Test
-    void addToBatchRejectsExistingFlatParameters() {
-        ArrayList<Object> flat = new ArrayList<>(Arrays.asList(1, "A"));
-        Query query = new SqlJob().query(SQL, new QueryOptions(false, flat));
+    void addToBatchRejectsExistingFlatParameters() throws Exception {
+        SqlJob job = new SqlJob();
+        try {
+            ArrayList<Object> flat = new ArrayList<>(Arrays.asList(1, "A"));
+            Query query = job.query(SQL, new QueryOptions(false, flat));
 
-        ClientException e = assertThrowsExactly(ClientException.class,
-                () -> query.addToBatch(Arrays.asList(Arrays.asList(2, "B"))));
+            ClientException e = assertThrowsExactly(ClientException.class,
+                    () -> query.addToBatch(Arrays.asList(Arrays.asList(2, "B"))));
 
-        assertEquals(NOT_2D, e.getMessage());
-        assertEquals(Arrays.asList(1, "A"), flat);
+            assertEquals(NOT_2D, e.getMessage());
+            assertEquals(Arrays.asList(1, "A"), flat);
+        } finally {
+            job.close();
+        }
     }
 
     @Test
     void addToBatchCopiesExistingParameters() throws Exception {
-        ArrayList<Object> rows = new ArrayList<>();
-        rows.add(Arrays.asList(1, "A"));
-        Query query = new SqlJob().query(SQL, new QueryOptions(false, rows));
+        SqlJob job = new SqlJob();
+        try {
+            ArrayList<Object> rows = new ArrayList<>();
+            rows.add(Arrays.asList(1, "A"));
+            Query query = job.query(SQL, new QueryOptions(false, rows));
 
-        List<?> first = query.addToBatch(Arrays.asList(Arrays.asList(2, "B")));
-        List<?> second = query.addToBatch(Arrays.asList(Arrays.asList(3, "C")));
+            List<?> first = query.addToBatch(Arrays.asList(Arrays.asList(2, "B")));
+            List<?> second = query.addToBatch(Arrays.asList(Arrays.asList(3, "C")));
 
-        assertEquals(1, rows.size());
-        assertEquals(Arrays.asList(1, "A"), rows.get(0));
-        assertEquals(Arrays.asList(Arrays.asList(1, "A"), Arrays.asList(2, "B")), first);
-        assertEquals(Arrays.asList(
-                Arrays.asList(1, "A"),
-                Arrays.asList(2, "B"),
-                Arrays.asList(3, "C")), second);
+            assertEquals(1, rows.size());
+            assertEquals(Arrays.asList(1, "A"), rows.get(0));
+            assertEquals(Arrays.asList(Arrays.asList(1, "A"), Arrays.asList(2, "B")), first);
+            assertEquals(Arrays.asList(
+                    Arrays.asList(1, "A"),
+                    Arrays.asList(2, "B"),
+                    Arrays.asList(3, "C")), second);
+        } finally {
+            job.close();
+        }
     }
 }

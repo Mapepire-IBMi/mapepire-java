@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -27,6 +28,13 @@ import io.github.mapepire_ibmi.types.QueryState;
 @Timeout(10)
 class QueryTrackingTest {
     private static final String SQL = "SELECT 1 FROM SYSIBM.SYSDUMMY1";
+
+    @BeforeEach
+    void drainTerminalQueries() throws Exception {
+        // Other offline suites (e.g. TimeoutTest) may leave TIMED_OUT entries in the
+        // JVM-global registry; clear them so size assertions stay local to this test.
+        Query.cleanupAll().get();
+    }
 
     @Test
     void concurrentConstructAndCloseDoesNotLeaveOrphans() throws Exception {
@@ -107,14 +115,19 @@ class QueryTrackingTest {
     @Test
     void instanceCleanupDelegatesToCleanupAll() throws Exception {
         SqlJob job = new SqlJob();
-        int before = globalQueryListSize();
 
         try {
             Query done = job.query(SQL, new QueryOptions());
+            Query stillOpen = job.query(SQL, new QueryOptions());
             setState(done, QueryState.RUN_DONE);
+            setCorrelationId(stillOpen, "still-open");
+
+            assertTrue(globalQueryListContains(done));
             done.cleanup().get();
+
             assertFalse(globalQueryListContains(done));
-            assertEquals(before, globalQueryListSize());
+            assertTrue(globalQueryListContains(stillOpen));
+            assertSame(stillOpen, Query.byId("still-open"));
         } finally {
             job.close();
         }
