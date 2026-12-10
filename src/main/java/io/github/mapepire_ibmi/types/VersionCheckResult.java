@@ -9,7 +9,7 @@ public class VersionCheckResult extends ServerResponse {
     /**
      * The build date of the version.
      */
-    @JsonProperty("buildDate")
+    @JsonProperty("build_date")
     private String buildDate;
 
     /**
