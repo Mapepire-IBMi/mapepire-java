@@ -1105,11 +1105,7 @@ public class SqlJob {
                     if (job != null && !job.isEmpty()) {
                         String[] jobParts = job.split("/", 3);
                         if (jobParts.length == 3) {
-                            try {
-                                clJobResult.setNumber(Integer.parseInt(jobParts[0]));
-                            } catch (NumberFormatException ignored) {
-                                // Leave number unset if the server job id format is unexpected.
-                            }
+                            clJobResult.setNumber(jobParts[0]);
                             clJobResult.setUser(jobParts[1]);
                             clJobResult.setName(jobParts[2]);
                         }

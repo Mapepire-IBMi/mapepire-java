@@ -18,7 +18,7 @@ public class CLJobResult extends ServerResponse {
      * The job number, parsed from {@link #job} when non-empty.
      */
     @JsonIgnore
-    private Integer number;
+    private String number;
 
     /**
      * The job user, parsed from {@link #job} when non-empty.
@@ -80,16 +80,16 @@ public class CLJobResult extends ServerResponse {
      *
      * @return The job number, or {@code null} if not parsed.
      */
-    public Integer getNumber() {
+    public String getNumber() {
         return number;
     }
 
     /**
      * Set the parsed job number.
      *
-     * @param number The job number.
+     * @param number The job number (including leading zeros when present in {@link #job}).
      */
-    public void setNumber(Integer number) {
+    public void setNumber(String number) {
         this.number = number;
     }
 

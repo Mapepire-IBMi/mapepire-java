@@ -58,29 +58,31 @@ class CLTest extends MapepireTest {
     @Test
     void getRcclJobAfterRemoteCommand() throws Exception {
         SqlJob job = new SqlJob();
-        job.connect(MapepireTest.getCreds()).get();
-
-        CLCommandResult rcclResult = job.rcclCommand("CHKOBJ OBJ(QSYS) OBJTYPE(*LIB)").get();
-        assumeRcclSupported(rcclResult);
-        assertClCommandSucceeded(rcclResult);
-
-        CLJobResult result;
         try {
-            result = job.getRcclJob().get();
-        } catch (ExecutionException e) {
-            assumeGetRcclJobSupported(e.getCause());
-            throw e;
+            job.connect(MapepireTest.getCreds()).get();
+
+            CLCommandResult rcclResult = job.rcclCommand("CHKOBJ OBJ(QSYS) OBJTYPE(*LIB)").get();
+            assumeRcclSupported(rcclResult);
+            assertClCommandSucceeded(rcclResult);
+
+            CLJobResult result;
+            try {
+                result = job.getRcclJob().get();
+            } catch (ExecutionException e) {
+                assumeGetRcclJobSupported(e.getCause());
+                throw e;
+            }
+
+            assertTrue(result.getSuccess());
+            if (result.getJob() != null && !result.getJob().isEmpty()) {
+                String[] parts = result.getJob().split("/", 3);
+                assertEquals(3, parts.length);
+                assertEquals(parts[0], result.getNumber());
+                assertEquals(parts[1], result.getUser());
+                assertEquals(parts[2], result.getName());
+            }
         } finally {
             job.close();
-        }
-
-        assertTrue(result.getSuccess());
-        if (result.getJob() != null && !result.getJob().isEmpty()) {
-            String[] parts = result.getJob().split("/", 3);
-            assertEquals(3, parts.length);
-            assertEquals(Integer.valueOf(parts[0]), result.getNumber());
-            assertEquals(parts[1], result.getUser());
-            assertEquals(parts[2], result.getName());
         }
     }
 
