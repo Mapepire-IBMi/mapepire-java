@@ -46,6 +46,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import io.github.mapepire_ibmi.types.CLCommandResult;
+import io.github.mapepire_ibmi.types.CLJobResult;
 import io.github.mapepire_ibmi.types.BlobRef;
 import io.github.mapepire_ibmi.types.ConnectionResult;
 import io.github.mapepire_ibmi.types.DaemonServer;
@@ -1068,6 +1069,50 @@ public class SqlJob {
      */
     public CompletableFuture<CLCommandResult> rcclCommand(String cmd) throws Exception {
         return this.runClCommand(cmd, false, CLCommandResult.class);
+    }
+
+    /**
+     * Get the identifier of the dedicated remote command job.
+     *
+     * @return A CompletableFuture that resolves to the remote command job result.
+     */
+    public CompletableFuture<CLJobResult> getRcclJob() throws Exception {
+        ObjectMapper objectMapper = SingletonObjectMapper.getInstance();
+        ObjectNode request = objectMapper.createObjectNode();
+        request.put("id", SqlJob.getNewUniqueId());
+        request.put("type", "getrccljob");
+
+        return this.send(objectMapper.writeValueAsString(request))
+                .thenApply(result -> {
+                    CLJobResult clJobResult;
+                    try {
+                        clJobResult = objectMapper.readValue(result, CLJobResult.class);
+                    } catch (Exception e) {
+                        throw new CompletionException(e);
+                    }
+
+                    if (!clJobResult.getSuccess()) {
+                        String error = clJobResult.getError();
+                        if (error != null) {
+                            throw new CompletionException(new SQLException(error, clJobResult.getSqlState()));
+                        } else {
+                            throw new CompletionException(
+                                    new UnknownServerException("Failed to get remote command job ID"));
+                        }
+                    }
+
+                    String job = clJobResult.getJob();
+                    if (job != null && !job.isEmpty()) {
+                        String[] jobParts = job.split("/", 3);
+                        if (jobParts.length == 3) {
+                            clJobResult.setNumber(jobParts[0]);
+                            clJobResult.setUser(jobParts[1]);
+                            clJobResult.setName(jobParts[2]);
+                        }
+                    }
+
+                    return clJobResult;
+                });
     }
 
     /**
