@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.github.mapepire_ibmi.types.CLCommandResult;
+import io.github.mapepire_ibmi.types.CLJobResult;
 import io.github.mapepire_ibmi.types.GetClDocResult;
 import io.github.mapepire_ibmi.types.GetCmdXmlResult;
 import io.github.mapepire_ibmi.types.SqlCLCommandResult;
@@ -21,6 +22,7 @@ import io.github.mapepire_ibmi.types.SqlCLCommandResult;
 @Tag("integration")
 class CLTest extends MapepireTest {
     private static final String GET_CL_DOC_UNSUPPORTED = "Unknown request type: getcldoc";
+    private static final String GET_RCCL_JOB_UNSUPPORTED = "Unknown request type: getrccljob";
     private static final String GET_CMD_XML_UNSUPPORTED = "Unknown request type: getcmdxml";
     private static final String RCCL_UNSUPPORTED = "Unknown request type: rccl";
 
@@ -53,6 +55,38 @@ class CLTest extends MapepireTest {
         assertEquals("38501", resultSql.getSqlState());
         assumeRcclSupported(resultCl);
         assertInvalidClCommand(resultCl);
+    }
+
+    @Test
+    void getRcclJobAfterRemoteCommand() throws Exception {
+        SqlJob job = new SqlJob();
+        try {
+            job.connect(MapepireTest.getCreds()).get();
+
+            CLCommandResult rcclResult = job.rcclCommand("CHKOBJ OBJ(QSYS) OBJTYPE(*LIB)").get();
+            assumeRcclSupported(rcclResult);
+            assertClCommandSucceeded(rcclResult);
+
+            CLJobResult result;
+            try {
+                result = job.getRcclJob().get();
+            } catch (ExecutionException e) {
+                assumeGetRcclJobSupported(e.getCause());
+                throw e;
+            }
+
+            assertTrue(result.getSuccess());
+            assertNotNull(result.getJob());
+            assertFalse(result.getJob().isEmpty());
+
+            String[] parts = result.getJob().split("/", 3);
+            assertEquals(3, parts.length);
+            assertEquals(parts[0], result.getNumber());
+            assertEquals(parts[1], result.getUser());
+            assertEquals(parts[2], result.getName());
+        } finally {
+            job.close();
+        }
     }
 
     @Test
@@ -166,6 +200,12 @@ class CLTest extends MapepireTest {
         assumeFalse(error instanceof SQLException && error.getMessage() != null
                 && error.getMessage().contains(GET_CL_DOC_UNSUPPORTED),
                 "Server does not support getcldoc");
+    }
+
+    private static void assumeGetRcclJobSupported(Throwable error) {
+        assumeFalse(error instanceof SQLException && error.getMessage() != null
+                && error.getMessage().contains(GET_RCCL_JOB_UNSUPPORTED),
+                "Server does not support getrccljob");
     }
 
     private static void assumeGetCmdXmlSupported(Throwable error) {
