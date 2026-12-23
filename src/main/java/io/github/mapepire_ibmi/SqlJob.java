@@ -52,6 +52,7 @@ import io.github.mapepire_ibmi.types.DaemonServer;
 import io.github.mapepire_ibmi.types.ExplainResults;
 import io.github.mapepire_ibmi.types.ExplainType;
 import io.github.mapepire_ibmi.types.GetClDocResult;
+import io.github.mapepire_ibmi.types.GetCmdXmlResult;
 import io.github.mapepire_ibmi.types.GetTraceDataResult;
 import io.github.mapepire_ibmi.types.JDBCOptions;
 import io.github.mapepire_ibmi.types.JobStatus;
@@ -1047,6 +1048,44 @@ public class SqlJob {
                     }
 
                     return clDocResult;
+                });
+    }
+
+    /**
+     * Get extended command definition XML for a CL command.
+     *
+     * @param path The fully qualified IFS path of the command object (e.g.
+     *             {@code /QSYS.LIB/CRTLIB.CMD}).
+     * @return A CompletableFuture that resolves to the CL command definition XML
+     *         result.
+     */
+    public CompletableFuture<GetCmdXmlResult> getCmdXml(String path) throws Exception {
+        ObjectMapper objectMapper = SingletonObjectMapper.getInstance();
+        ObjectNode cmdXmlRequest = objectMapper.createObjectNode();
+        cmdXmlRequest.put("id", SqlJob.getNewUniqueId());
+        cmdXmlRequest.put("type", "getcmdxml");
+        cmdXmlRequest.put("path", path);
+
+        return this.send(objectMapper.writeValueAsString(cmdXmlRequest))
+                .thenApply(result -> {
+                    GetCmdXmlResult cmdXmlResult;
+                    try {
+                        cmdXmlResult = objectMapper.readValue(result, GetCmdXmlResult.class);
+                    } catch (Exception e) {
+                        throw new CompletionException(e);
+                    }
+
+                    if (!cmdXmlResult.getSuccess()) {
+                        String error = cmdXmlResult.getError();
+                        if (error != null) {
+                            throw new CompletionException(new SQLException(error, cmdXmlResult.getSqlState()));
+                        } else {
+                            throw new CompletionException(
+                                    new UnknownServerException("Failed to get CL command definition XML"));
+                        }
+                    }
+
+                    return cmdXmlResult;
                 });
     }
 
