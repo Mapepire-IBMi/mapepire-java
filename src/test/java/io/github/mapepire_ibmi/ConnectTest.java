@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.InetAddress;
 import java.sql.SQLException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import io.github.mapepire_ibmi.types.ConnectionResult;
 import io.github.mapepire_ibmi.types.DaemonServer;
 import io.github.mapepire_ibmi.types.JobStatus;
+import io.github.mapepire_ibmi.types.QueryState;
 import io.github.mapepire_ibmi.types.exceptions.RequestTimeoutException;
 
 @Tag("integration")
@@ -47,6 +49,38 @@ class ConnectTest extends MapepireTest {
 
         assertTrue(e.getMessage()
                 .contains("The application server rejected the connection."));
+    }
+
+    @Test
+    void failedConnectKeepsPreconnectQueriesForRetry() throws Exception {
+        SqlJob job = new SqlJob();
+        Query query = job.query("SELECT 1 FROM SYSIBM.SYSDUMMY1");
+
+        try {
+            try {
+                job.connect(MapepireTest.getInvalidCreds()).get();
+            } catch (Exception ignored) {
+            }
+
+            // onClose is asynchronous; wait until the failed attempt has settled.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (job.getStatus() != JobStatus.NotStarted && System.nanoTime() < deadline) {
+                Thread.sleep(20);
+            }
+
+            assertEquals(JobStatus.NotStarted, job.getStatus());
+            assertEquals(QueryState.NOT_YET_RUN, query.getState());
+
+            ConnectionResult retry = job.connect(MapepireTest.getCreds()).get();
+            assertTrue(retry.getSuccess());
+            query.execute().get();
+        } finally {
+            try {
+                query.close();
+            } catch (Exception ignored) {
+            }
+            job.close();
+        }
     }
 
     @Test
