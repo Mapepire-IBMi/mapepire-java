@@ -110,7 +110,13 @@ public class Query {
      * @param query The query to track.
      */
     public static void addQuery(Query query) {
-        GLOBAL_QUERY_LIST.add(query);
+        synchronized (Query.class) {
+            // A job that already purged its queries must not pick up a late add.
+            if (query.job != null && query.job.hasReleasedQueries()) {
+                return;
+            }
+            GLOBAL_QUERY_LIST.add(query);
+        }
     }
 
     private static void removeQuery(Query query) {
@@ -133,12 +139,27 @@ public class Query {
         if (job == null) {
             return;
         }
-        for (Query query : GLOBAL_QUERY_LIST) {
-            if (job.equals(query.job)) {
+        job.markQueriesReleased();
+        // CopyOnWriteArrayList iterators see a snapshot, so drain until a locked
+        // pass finds none. Adds after markQueriesReleased are rejected above.
+        while (true) {
+            List<Query> batch = new ArrayList<>();
+            synchronized (Query.class) {
+                for (Query query : GLOBAL_QUERY_LIST) {
+                    if (job.equals(query.job)) {
+                        batch.add(query);
+                    }
+                }
+                if (batch.isEmpty()) {
+                    return;
+                }
+                GLOBAL_QUERY_LIST.removeAll(batch);
+            }
+            for (Query query : batch) {
                 try {
                     query.close();
                 } catch (Exception e) {
-                    // Best-effort during teardown; registry removal still happens in close().
+                    // Best-effort during teardown; registry removal already happened.
                 }
             }
         }
@@ -349,12 +370,13 @@ public class Query {
                         throw new CompletionException(e);
                     }
 
+                    // Assign the id before a terminal state so cleanupAll cannot
+                    // close this query while correlationId is still null.
+                    this.correlationId = queryResult.getId();
                     this.state = queryResult.getIsDone() ? QueryState.RUN_DONE
                             : QueryState.RUN_MORE_DATA_AVAILABLE;
 
                     // The server holds the statement for a failed query until it receives a close request.
-                    this.correlationId = queryResult.getId();
-
                     if (!queryResult.getSuccess()) {
                         this.state = QueryState.ERROR;
 

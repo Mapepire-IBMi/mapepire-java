@@ -5,19 +5,28 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.java_websocket.client.WebSocketClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import io.github.mapepire_ibmi.types.JobStatus;
 import io.github.mapepire_ibmi.types.QueryOptions;
 import io.github.mapepire_ibmi.types.QueryState;
 
@@ -25,7 +34,7 @@ import io.github.mapepire_ibmi.types.QueryState;
  * Offline tests for global query tracking and cleanup. These do not require a
  * Mapepire server.
  */
-@Timeout(10)
+@Timeout(30)
 class QueryTrackingTest {
     private static final String SQL = "SELECT 1 FROM SYSIBM.SYSDUMMY1";
 
@@ -202,6 +211,96 @@ class QueryTrackingTest {
         }
     }
 
+    @Test
+    void jobCloseRemovesQueriesAddedDuringTeardown() throws Exception {
+        int trials = 100;
+        for (int t = 0; t < trials; t++) {
+            SqlJob job = new SqlJob();
+            for (int i = 0; i < 100; i++) {
+                job.query(SQL);
+            }
+
+            CountDownLatch started = new CountDownLatch(1);
+            Thread closer = new Thread(() -> {
+                started.countDown();
+                job.close();
+            });
+            Thread adder = new Thread(() -> {
+                try {
+                    started.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                job.query(SQL);
+            });
+            closer.start();
+            adder.start();
+            closer.join();
+            adder.join();
+
+            for (Query query : globalQueryList()) {
+                assertFalse(job.equals(queryJob(query)),
+                        "query remained tracked after job close");
+            }
+        }
+    }
+
+    @Test
+    void cleanupAllSendsSqlCloseAfterExecuteCompletes() throws Exception {
+        SqlJob job = new SqlJob();
+        WebSocketClient socket = mock(WebSocketClient.class);
+        Field socketField = SqlJob.class.getDeclaredField("socket");
+        socketField.setAccessible(true);
+        socketField.set(job, socket);
+        Field statusField = SqlJob.class.getDeclaredField("status");
+        statusField.setAccessible(true);
+        statusField.set(job, JobStatus.Ready);
+
+        AtomicInteger sqlCloseSends = new AtomicInteger();
+        AtomicReference<String> lastExecuteId = new AtomicReference<>();
+        doAnswer(invocation -> {
+            String sent = ((String) invocation.getArguments()[0]).trim();
+            if (sent.contains("\"type\":\"sqlclose\"")) {
+                sqlCloseSends.incrementAndGet();
+                return null;
+            }
+            int start = sent.indexOf("\"id\":\"") + 6;
+            int end = sent.indexOf("\"", start);
+            lastExecuteId.set(sent.substring(start, end));
+            return null;
+        }).when(socket).send(anyString());
+
+        int trials = 200;
+        try {
+            for (int t = 0; t < trials; t++) {
+                sqlCloseSends.set(0);
+                Query query = job.query(SQL);
+                AtomicBoolean stop = new AtomicBoolean(false);
+                Thread cleaner = new Thread(() -> {
+                    while (!stop.get()) {
+                        Query.cleanupAll();
+                    }
+                });
+                cleaner.start();
+
+                CompletableFuture<?> executeFuture = query.execute();
+                String executeId = lastExecuteId.get();
+                job.handleMessage("{\"id\":\"" + executeId
+                        + "\",\"success\":true,\"is_done\":true,\"data\":[],\"has_results\":false}");
+                executeFuture.get(2, TimeUnit.SECONDS);
+                stop.set(true);
+                cleaner.join();
+                Query.cleanupAll();
+
+                assertEquals(1, sqlCloseSends.get(),
+                        "sqlclose must be sent once the execute result has a correlation id");
+                assertFalse(globalQueryListContains(query));
+            }
+        } finally {
+            job.close();
+        }
+    }
+
     private static void setState(Query query, QueryState state) throws Exception {
         Field field = Query.class.getDeclaredField("state");
         field.setAccessible(true);
@@ -239,5 +338,11 @@ class QueryTrackingTest {
         Field field = Query.class.getDeclaredField("GLOBAL_QUERY_LIST");
         field.setAccessible(true);
         return (List<Query>) field.get(null);
+    }
+
+    private static SqlJob queryJob(Query query) throws Exception {
+        Field field = Query.class.getDeclaredField("job");
+        field.setAccessible(true);
+        return (SqlJob) field.get(query);
     }
 }

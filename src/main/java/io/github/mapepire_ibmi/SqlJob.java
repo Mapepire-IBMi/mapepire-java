@@ -100,6 +100,12 @@ public class SqlJob {
     private JobStatus status = JobStatus.NotStarted;
 
     /**
+     * Set when this job has purged its queries. Late {@link Query} construction
+     * must not re-enter the global registry after teardown.
+     */
+    private volatile boolean queriesReleased;
+
+    /**
      * The server trace data destination.
      */
     private String traceDest;
@@ -414,6 +420,11 @@ public class SqlJob {
                         + ", reason=" + (reason == null || reason.isEmpty() ? "none" : reason)
                         + ", remote=" + remote + ")";
                 failOpenedConnectionFuture(new SocketException(message));
+                // dispose() detaches the socket before close(), so a recycle
+                // path can drop this callback without purging queries.
+                if (SqlJob.this.socket != this) {
+                    return;
+                }
                 dispose();
             }
 
@@ -422,6 +433,9 @@ public class SqlJob {
                 // Complete before logging/dispose, same as onClose: first-wins.
                 failOpenedConnectionFuture(e);
                 e.printStackTrace();
+                if (SqlJob.this.socket != this) {
+                    return;
+                }
                 dispose();
             }
         };
@@ -527,6 +541,22 @@ public class SqlJob {
      */
     public JobStatus getStatus() {
         return this.status;
+    }
+
+    /**
+     * Mark this job as having released its tracked queries.
+     */
+    void markQueriesReleased() {
+        this.queriesReleased = true;
+    }
+
+    /**
+     * Whether this job has already purged its queries from the global registry.
+     *
+     * @return {@code true} after a purge dispose.
+     */
+    boolean hasReleasedQueries() {
+        return this.queriesReleased;
     }
 
     /**
@@ -1246,8 +1276,12 @@ public class SqlJob {
             Query.closeQueriesForJob(this);
         }
         this.db2Server = null;
-        if (this.socket != null) {
-            this.socket.close();
+        // Detach before close so onClose/onError from this socket cannot treat a
+        // connect-failure recycle as job teardown and purge queries.
+        WebSocketClient closing = this.socket;
+        this.socket = null;
+        if (closing != null) {
+            closing.close();
         }
         if (!this.responseMap.isEmpty()) {
             Exception cause = new SocketException("Connection closed");
