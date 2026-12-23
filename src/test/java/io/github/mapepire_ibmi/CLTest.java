@@ -206,6 +206,7 @@ class CLTest extends MapepireTest {
         assumeFalse(error instanceof SQLException && error.getMessage() != null
                 && error.getMessage().contains(GET_RCCL_JOB_UNSUPPORTED),
                 "Server does not support getrccljob");
+    }
 
     private static void assumeGetCmdXmlSupported(Throwable error) {
         assumeFalse(error instanceof SQLException && error.getMessage() != null
