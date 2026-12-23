@@ -15,24 +15,6 @@ public class CLJobResult extends ServerResponse {
     private String job;
 
     /**
-     * The job number, parsed from {@link #job} when non-empty.
-     */
-    @JsonIgnore
-    private String number;
-
-    /**
-     * The job user, parsed from {@link #job} when non-empty.
-     */
-    @JsonIgnore
-    private String user;
-
-    /**
-     * The job name, parsed from {@link #job} when non-empty.
-     */
-    @JsonIgnore
-    private String name;
-
-    /**
      * Construct a new CLJobResult instance.
      */
     public CLJobResult() {
@@ -76,56 +58,51 @@ public class CLJobResult extends ServerResponse {
     }
 
     /**
-     * Get the parsed job number.
+     * Get the job number parsed from {@link #job}.
      *
-     * @return The job number, or {@code null} if not parsed.
+     * @return The job number, including leading zeros, or {@code null} if
+     *         {@link #job} cannot be parsed.
      */
+    @JsonIgnore
     public String getNumber() {
-        return number;
+        return jobPart(0);
     }
 
     /**
-     * Set the parsed job number.
+     * Get the job user parsed from {@link #job}.
      *
-     * @param number The job number (including leading zeros when present in {@link #job}).
+     * @return The job user, or {@code null} if {@link #job} cannot be parsed.
      */
-    public void setNumber(String number) {
-        this.number = number;
-    }
-
-    /**
-     * Get the parsed job user.
-     *
-     * @return The job user, or {@code null} if not parsed.
-     */
+    @JsonIgnore
     public String getUser() {
-        return user;
+        return jobPart(1);
     }
 
     /**
-     * Set the parsed job user.
+     * Get the job name parsed from {@link #job}.
      *
-     * @param user The job user.
+     * @return The job name, or {@code null} if {@link #job} cannot be parsed.
      */
-    public void setUser(String user) {
-        this.user = user;
-    }
-
-    /**
-     * Get the parsed job name.
-     *
-     * @return The job name, or {@code null} if not parsed.
-     */
+    @JsonIgnore
     public String getName() {
-        return name;
+        return jobPart(2);
     }
 
     /**
-     * Set the parsed job name.
+     * Return one {@code number/user/name} part from {@link #job}.
      *
-     * @param name The job name.
+     * @param index The part index, 0 for number, 1 for user, 2 for name.
+     * @return The requested part, or {@code null} if {@link #job} cannot be parsed.
      */
-    public void setName(String name) {
-        this.name = name;
+    private String jobPart(int index) {
+        if (job == null || job.isEmpty()) {
+            return null;
+        }
+
+        String[] parts = job.split("/", 3);
+        if (parts.length != 3) {
+            return null;
+        }
+        return parts[index];
     }
 }

@@ -74,13 +74,14 @@ class CLTest extends MapepireTest {
             }
 
             assertTrue(result.getSuccess());
-            if (result.getJob() != null && !result.getJob().isEmpty()) {
-                String[] parts = result.getJob().split("/", 3);
-                assertEquals(3, parts.length);
-                assertEquals(parts[0], result.getNumber());
-                assertEquals(parts[1], result.getUser());
-                assertEquals(parts[2], result.getName());
-            }
+            assertNotNull(result.getJob());
+            assertFalse(result.getJob().isEmpty());
+
+            String[] parts = result.getJob().split("/", 3);
+            assertEquals(3, parts.length);
+            assertEquals(parts[0], result.getNumber());
+            assertEquals(parts[1], result.getUser());
+            assertEquals(parts[2], result.getName());
         } finally {
             job.close();
         }

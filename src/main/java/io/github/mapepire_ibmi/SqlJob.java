@@ -1101,16 +1101,6 @@ public class SqlJob {
                         }
                     }
 
-                    String job = clJobResult.getJob();
-                    if (job != null && !job.isEmpty()) {
-                        String[] jobParts = job.split("/", 3);
-                        if (jobParts.length == 3) {
-                            clJobResult.setNumber(jobParts[0]);
-                            clJobResult.setUser(jobParts[1]);
-                            clJobResult.setName(jobParts[2]);
-                        }
-                    }
-
                     return clJobResult;
                 });
     }
