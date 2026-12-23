@@ -16,12 +16,14 @@ import org.junit.jupiter.api.Test;
 import io.github.mapepire_ibmi.types.CLCommandResult;
 import io.github.mapepire_ibmi.types.CLJobResult;
 import io.github.mapepire_ibmi.types.GetClDocResult;
+import io.github.mapepire_ibmi.types.GetCmdXmlResult;
 import io.github.mapepire_ibmi.types.SqlCLCommandResult;
 
 @Tag("integration")
 class CLTest extends MapepireTest {
     private static final String GET_CL_DOC_UNSUPPORTED = "Unknown request type: getcldoc";
     private static final String GET_RCCL_JOB_UNSUPPORTED = "Unknown request type: getrccljob";
+    private static final String GET_CMD_XML_UNSUPPORTED = "Unknown request type: getcmdxml";
     private static final String RCCL_UNSUPPORTED = "Unknown request type: rccl";
 
     @Test
@@ -127,6 +129,47 @@ class CLTest extends MapepireTest {
                 .contains("CPF9801 Object INVALID in library QSYS not found."));
     }
 
+    @Test
+    void validCLCommandDefinitionXml() throws Exception {
+        SqlJob job = new SqlJob();
+        job.connect(MapepireTest.getCreds()).get();
+
+        GetCmdXmlResult result;
+        try {
+            result = job.getCmdXml("/QSYS.LIB/CRTLIB.CMD").get();
+        } catch (ExecutionException e) {
+            assumeGetCmdXmlSupported(e.getCause());
+            throw e;
+        } finally {
+            job.close();
+        }
+
+        assertTrue(result.getSuccess());
+        assertNotNull(result.getXml());
+        assertFalse(result.getXml().isEmpty());
+        assertTrue(result.getXml().contains("CRTLIB"));
+    }
+
+    @Test
+    void invalidCLCommandDefinitionXml() throws Exception {
+        SqlJob job = new SqlJob();
+        job.connect(MapepireTest.getCreds()).get();
+
+        SQLException e = assertThrowsExactly(SQLException.class, () -> {
+            try {
+                job.getCmdXml("/QSYS.LIB/INVALID.CMD").get();
+            } catch (Exception ex) {
+                throw ex.getCause();
+            } finally {
+                job.close();
+            }
+        });
+        assumeGetCmdXmlSupported(e);
+
+        assertTrue(e.getMessage()
+                .contains("CPF9801 Object INVALID in library QSYS not found."));
+    }
+
     private static void assertClCommandSucceeded(SqlCLCommandResult result) {
         assertTrue(result.getSuccess());
         assertNotNull(result.getData());
@@ -163,5 +206,10 @@ class CLTest extends MapepireTest {
         assumeFalse(error instanceof SQLException && error.getMessage() != null
                 && error.getMessage().contains(GET_RCCL_JOB_UNSUPPORTED),
                 "Server does not support getrccljob");
+
+    private static void assumeGetCmdXmlSupported(Throwable error) {
+        assumeFalse(error instanceof SQLException && error.getMessage() != null
+                && error.getMessage().contains(GET_CMD_XML_UNSUPPORTED),
+                "Server does not support getcmdxml");
     }
 }

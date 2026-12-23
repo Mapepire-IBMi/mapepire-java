@@ -120,7 +120,7 @@ class TransactionTest extends MapepireTest {
     }
 
     private static int globalQueryListSize() throws Exception {
-        Field field = Query.class.getDeclaredField("globalQueryList");
+        Field field = Query.class.getDeclaredField("GLOBAL_QUERY_LIST");
         field.setAccessible(true);
         return ((List<?>) field.get(null)).size();
     }

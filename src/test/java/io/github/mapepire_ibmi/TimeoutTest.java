@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.exceptions.WebsocketNotConnectedException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -48,6 +49,13 @@ class TimeoutTest {
         Field socketField = SqlJob.class.getDeclaredField("socket");
         socketField.setAccessible(true);
         socketField.set(job, socket);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (job != null) {
+            job.close();
+        }
     }
 
     private static String request(String id) {

@@ -53,6 +53,7 @@ import io.github.mapepire_ibmi.types.DaemonServer;
 import io.github.mapepire_ibmi.types.ExplainResults;
 import io.github.mapepire_ibmi.types.ExplainType;
 import io.github.mapepire_ibmi.types.GetClDocResult;
+import io.github.mapepire_ibmi.types.GetCmdXmlResult;
 import io.github.mapepire_ibmi.types.GetTraceDataResult;
 import io.github.mapepire_ibmi.types.JDBCOptions;
 import io.github.mapepire_ibmi.types.JobStatus;
@@ -99,6 +100,12 @@ public class SqlJob {
      * The job status.
      */
     private JobStatus status = JobStatus.NotStarted;
+
+    /**
+     * Set when this job has purged its queries. Late {@link Query} construction
+     * must not re-enter the global registry after teardown.
+     */
+    private volatile boolean queriesReleased;
 
     /**
      * The server trace data destination.
@@ -415,6 +422,11 @@ public class SqlJob {
                         + ", reason=" + (reason == null || reason.isEmpty() ? "none" : reason)
                         + ", remote=" + remote + ")";
                 failOpenedConnectionFuture(new SocketException(message));
+                // dispose() detaches the socket before close(), so a recycle
+                // path can drop this callback without purging queries.
+                if (SqlJob.this.socket != this) {
+                    return;
+                }
                 dispose();
             }
 
@@ -423,6 +435,9 @@ public class SqlJob {
                 // Complete before logging/dispose, same as onClose: first-wins.
                 failOpenedConnectionFuture(e);
                 e.printStackTrace();
+                if (SqlJob.this.socket != this) {
+                    return;
+                }
                 dispose();
             }
         };
@@ -531,6 +546,22 @@ public class SqlJob {
     }
 
     /**
+     * Mark this job as having released its tracked queries.
+     */
+    void markQueriesReleased() {
+        this.queriesReleased = true;
+    }
+
+    /**
+     * Whether this job has already purged its queries from the global registry.
+     *
+     * @return {@code true} after a purge dispose.
+     */
+    boolean hasReleasedQueries() {
+        return this.queriesReleased;
+    }
+
+    /**
      * Get the count of ongoing requests for the job.
      *
      * @return The number of ongoing requests.
@@ -599,7 +630,9 @@ public class SqlJob {
                     if (connectResult.getSuccess()) {
                         this.status = JobStatus.Ready;
                     } else {
-                        this.dispose();
+                        // Do not purge queries: status is reset so connect can be retried
+                        // with any Query objects created before the failed attempt.
+                        this.dispose(false);
                         this.status = JobStatus.NotStarted;
 
                         String error = connectResult.getError();
@@ -1052,6 +1085,44 @@ public class SqlJob {
     }
 
     /**
+     * Get extended command definition XML for a CL command.
+     *
+     * @param path The fully qualified IFS path of the command object (e.g.
+     *             {@code /QSYS.LIB/CRTLIB.CMD}).
+     * @return A CompletableFuture that resolves to the CL command definition XML
+     *         result.
+     */
+    public CompletableFuture<GetCmdXmlResult> getCmdXml(String path) throws Exception {
+        ObjectMapper objectMapper = SingletonObjectMapper.getInstance();
+        ObjectNode cmdXmlRequest = objectMapper.createObjectNode();
+        cmdXmlRequest.put("id", SqlJob.getNewUniqueId());
+        cmdXmlRequest.put("type", "getcmdxml");
+        cmdXmlRequest.put("path", path);
+
+        return this.send(objectMapper.writeValueAsString(cmdXmlRequest))
+                .thenApply(result -> {
+                    GetCmdXmlResult cmdXmlResult;
+                    try {
+                        cmdXmlResult = objectMapper.readValue(result, GetCmdXmlResult.class);
+                    } catch (Exception e) {
+                        throw new CompletionException(e);
+                    }
+
+                    if (!cmdXmlResult.getSuccess()) {
+                        String error = cmdXmlResult.getError();
+                        if (error != null) {
+                            throw new CompletionException(new SQLException(error, cmdXmlResult.getSqlState()));
+                        } else {
+                            throw new CompletionException(
+                                    new UnknownServerException("Failed to get CL command definition XML"));
+                        }
+                    }
+
+                    return cmdXmlResult;
+                });
+    }
+
+    /**
      * Run a CL command through SQL.
      *
      * @param cmd The CL command to execute.
@@ -1258,14 +1329,33 @@ public class SqlJob {
     }
 
     /**
-     * Close the socket and set the status to be ended. Any pending requests in the
-     * response map are failed immediately so callers do not hang forever.
+     * Close the socket and set the status to be ended, purging tracked queries.
      */
     private void dispose() {
+        dispose(true);
+    }
+
+    /**
+     * Close the socket and set the status to be ended. Any pending requests in the
+     * response map are failed immediately so callers do not hang forever.
+     *
+     * @param purgeQueries When {@code true}, remove this job's queries from the
+     *                     global registry after marking the job ended. Use
+     *                     {@code false} for connect-failure recycle paths that reset
+     *                     status to {@link JobStatus#NotStarted} and may retry.
+     */
+    private void dispose(boolean purgeQueries) {
         this.status = JobStatus.Ended;
+        if (purgeQueries) {
+            Query.closeQueriesForJob(this);
+        }
         this.db2Server = null;
-        if (this.socket != null) {
-            this.socket.close();
+        // Detach before close so onClose/onError from this socket cannot treat a
+        // connect-failure recycle as job teardown and purge queries.
+        WebSocketClient closing = this.socket;
+        this.socket = null;
+        if (closing != null) {
+            closing.close();
         }
         if (!this.responseMap.isEmpty()) {
             Exception cause = new SocketException("Connection closed");
